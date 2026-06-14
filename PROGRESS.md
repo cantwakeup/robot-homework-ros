@@ -1,7 +1,7 @@
 # PROGRESS.md — 课设进度追踪
 
 > 与 [DESIGN.md](./DESIGN.md)（架构契约）和 [CLAUDE.md](./CLAUDE.md)（运维命令）配合使用。  
-> **最后更新**：2026-06-14 · **整体完成度（粗估）**：~88%
+> **最后更新**：2026-06-14 · **整体完成度（粗估）**：~90%
 
 状态图例：`✅ 已验证` · `🟡 代码有/部分验证` · `❌ 未做` · `⚠️ 阻塞/已知问题`
 
@@ -18,7 +18,8 @@
 | Phase 2 内环 pick/place | ✅ | pick→place 端到端落盘（id/grasp/attach/detach 四 bug 已修，放置高度调好） |
 | MCP 中间层 | ✅ | `mcp_pick_place_brain.py` 完整；跨容器 MCP 接通，Claude Code 当客户端跑通 |
 | LLM / 语音外环 | 🟡 | prompt + 三支柱（DESIGN §4.5）完整且实测；S1/S2/S3/S5 已演示；S4/S6 + 前端 + Whisper 待补 |
-| 验收场景 S1–S6（§3.5） | 🟡 | **S1/S2/S3/S5 ✅**（含核心论点 S5 失败→重规划）；S4/S6 未跑 |
+| 验收场景 S1–S6（§3.5） | 🟡 | **S1/S5 真全栈端到端✅✅**（S5 核心，非脚本）；S2/S3 ✅；S4/S6 未跑 |
+| 实时前端（Claude Code 当 LLM ↔ MCP ↔ SSE 镜像） | ✅ | 真栈下验证：MCP 工具流 + announce 经桥实时推送，三栏同步 Gazebo 真臂动作 |
 | Part 4 实验（报告） | 🟡 | 4.1 ✅ / 4.2 ✅（真 LLM）/ 4.3 🟡 WIP（机械臂回 home 不稳） |
 | Git | ✅ | 当前基线已提交；后续协作改动按分支/PR 记录 |
 
@@ -109,12 +110,14 @@
 
 | # | 指令 | 状态 | 备注 |
 |---|------|------|------|
-| S1 | 把红方块放到盘子里 | ✅ | 基线 grounding，scan→pick→place(above) 跑通 |
+| S1 | 把红方块放到盘子里 | ✅✅ | 基线 grounding，scan→pick→place(above)。**真全栈 + 实时前端 2026-06-14 跑通** |
 | S2 | 把所有方块放进盘子 | ✅ | 对 scan 结果循环规划（pick→place）×N |
 | S3 | 交换红/绿方块位置 | ✅ | 无交换原语，经临时位推理；attach/detach 死锁修复后通 |
 | S4 | 把红方块叠到绿方块上 | ❌ | place 目标为另一方块；未跑 |
-| S5 | 执行中移走/藏目标 → 重规划 | ✅ | **核心**：失败注入→结构化错误→`get_robot_context`→重 scan/重规划→恢复 |
+| S5 | 执行中移走/藏目标 → 重规划 | ✅✅ | **核心**：失败→结构化错误→`get_robot_context`→重 scan→诚实报告。**真全栈非脚本 2026-06-14 跑通**（set_pose 挪走绿块→`UNKNOWN_OBJECT_ID`）|
 | S6 | 执行中说"停" → abort | ❌ | 抢占中断；未端到端跑 |
+
+> 图例：`✅` 已验证（含演示模式）；`✅✅` **真全栈 + 真 MCP（Claude Code 当客户端）+ 实时前端**端到端。
 
 ---
 
@@ -208,6 +211,8 @@
 | 2026-06-13 | Docker `ros2_gazebo_dev`，真俯视相机 | 感知：红/绿/蓝三色稳检（根因是相机斜视，非渲染）；pick→place 端到端落盘 OK |
 | 2026-06-13 | 同上 + 跨容器 MCP（Claude Code 当客户端） | S1/S2/S3 跑通；**S5 失败→重规划核心闭环演示通过**（移走目标 → `OBJECT_NOT_VISIBLE` → 重 scan → 修补/报告） |
 | 2026-06-14 | 容器内（纯软件 + 真 LLM） | 4.1：8/8·12/12·0%·10/10 PASS；4.2：全 100%（13/13）+ 澄清 3/3，模型实报 MiniMax-M3；4.3 WIP |
+| 2026-06-14 | **真全栈 + Claude Code 当 MCP 客户端 + 实时前端** | **S1 真端到端**：scan→pick(red)→place(blue,above) Gazebo 真臂落盘，前端三栏实时同步（announce/SSE）|
+| 2026-06-14 | 同上 | **S5 真端到端（核心）**：执行中用 set_pose 把绿块挪出工作区→感知 10s 过期→pick 真返回 `UNKNOWN_OBJECT_ID`→get_robot_context→重 scan 确认→`announce(report_failed)` 诚实报告。非脚本，结构化错误驱动重规划 |
 
 **Gazebo 看不见物体？** 先 `./scripts/run_in_container.sh stop`，再 `start-gazebo-desk`；关掉**所有**旧 Gazebo 窗口，等**新** GUI 弹出；在 3D 视图按 `r` 重置视角。
 

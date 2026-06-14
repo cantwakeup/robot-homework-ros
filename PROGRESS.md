@@ -1,7 +1,7 @@
 # PROGRESS.md — 课设进度追踪
 
 > 与 [DESIGN.md](./DESIGN.md)（架构契约）和 [CLAUDE.md](./CLAUDE.md)（运维命令）配合使用。  
-> **最后更新**：2026-06-12 · **整体完成度（粗估）**：~74%
+> **最后更新**：2026-06-14 · **整体完成度（粗估）**：~88%
 
 状态图例：`✅ 已验证` · `🟡 代码有/部分验证` · `❌ 未做` · `⚠️ 阻塞/已知问题`
 
@@ -11,13 +11,15 @@
 
 | 维度 | 状态 | 说明 |
 |------|------|------|
-| 架构与接口（DESIGN） | 🟡 | `DESIGN.md` draft；MCP schema / 错误码 / blackboard 已在代码中对齐 |
+| 架构与接口（DESIGN） | ✅ | `DESIGN.md` 契约稳定；MCP schema / 错误码 / blackboard / 三支柱已在代码中对齐 |
 | 构建与 Docker | 🟡 | 镜像 `robot-homework-ros:humble`；`bootstrap` 常需手动补 apt（libfranka 等） |
-| Phase 0 仿真底座 | ✅ | 桌面世界 + 俯视 RGB-D + 桥接 + TF（容器内 `verify_phase0` 通过） |
-| Phase 1 感知 + blackboard | ✅ | 桌面位姿已标定（`verify_perception` 桌面 envelope PASS） |
-| Phase 2 内环 pick/place | 🟡 | pick 已 SUCCEEDED；place 待稳；默认 `skip_all_servo`（避免 RViz 假臂循环） |
-| MCP 中间层 | 🟡 | `mcp_pick_place_brain.py` 完整；未接 MCP 客户端端到端 |
-| LLM / 语音外环 | 🟡 | prompt + 三支柱（DESIGN §4.5）代码完整；Whisper / ReAct 闭环未验；验收按 §3.5 场景 S1–S6 |
+| Phase 0 仿真底座 | ✅ | 桌面世界 + **真俯视** RGB-D + 桥接 + TF（容器内 `verify_phase0` 通过） |
+| Phase 1 感知 + blackboard | ✅ | 真 HSV 视觉（相机斜视→俯视修复）+ z 补偿 + canonical id；红/绿/蓝三色稳检 |
+| Phase 2 内环 pick/place | ✅ | pick→place 端到端落盘（id/grasp/attach/detach 四 bug 已修，放置高度调好） |
+| MCP 中间层 | ✅ | `mcp_pick_place_brain.py` 完整；跨容器 MCP 接通，Claude Code 当客户端跑通 |
+| LLM / 语音外环 | 🟡 | prompt + 三支柱（DESIGN §4.5）完整且实测；S1/S2/S3/S5 已演示；S4/S6 + 前端 + Whisper 待补 |
+| 验收场景 S1–S6（§3.5） | 🟡 | **S1/S2/S3/S5 ✅**（含核心论点 S5 失败→重规划）；S4/S6 未跑 |
+| Part 4 实验（报告） | 🟡 | 4.1 ✅ / 4.2 ✅（真 LLM）/ 4.3 🟡 WIP（机械臂回 home 不稳） |
 | Git | ✅ | 当前基线已提交；后续协作改动按分支/PR 记录 |
 
 ---
@@ -45,9 +47,11 @@
 |----|------|------|
 | `scene_state_msgs` / `pick_place_msgs` | ✅ | 已 colcon |
 | `perception_node`（HSV + 深度 + TF） | ✅ | 已修 `tf2_geometry_msgs` |
+| 真俯视相机视角 + TF | ✅ | 根因是相机斜视 66° 把红/绿块推出画幅（非渲染/HSV）；改真俯视 + `camera_static_tf` 四元数 |
+| 顶面→中心 z 补偿 | ✅ | `TOP_TO_CENTER_Z` 按 label 修正深度测顶面的 ~3cm 偏差 |
 | YOLO 主路径 | ❌ | 设计允许；当前 **HSV 兜底**，报告需说明 |
 | `object_id` 命名 `<label>_NN` | ✅ | 例：`blue_plate_01` |
-| 多物体稳定检测（红/绿/蓝） | ⚠️ | 常只稳检 1 个；HSV 已略放宽，待调 |
+| 多物体稳定检测（红/绿/蓝） | ✅ | 真俯视后三色稳检；id 改 **canonical（每 label 一个）**，免 track 漂移 |
 | desk-only 下 `world→panda_link0` | 🟡 | **静态 TF** 桥接；非臂的真实 TF |
 
 **验证**：`./scripts/run_in_container.sh verify-phase1`
@@ -58,12 +62,15 @@
 
 | 项 | 状态 | 备注 |
 |----|------|------|
-| `executor_node`（MoveIt 接近 + servo + 夹爪） | 🟡 | 可启动；Humble 已去掉 `ServoCommandType` |
-| `moveit_servo.launch.py` | 🟡 | 依赖 `my_panda_moveit_config`（`.setup_assistant` 空文件已修） |
+| `executor_node`（MoveIt 接近 + servo + 夹爪） | ✅ | pick→place 端到端落盘；Humble 已去掉 `ServoCommandType` |
+| OMPL 轨迹平顺（A+B 组合） | ✅ | `ompl_planning.yaml`（RRTConnect + 路径简化）+ 直线下降；Pilz LIN 试过被拒（见 `moveit_helper.py` docstring） |
+| 物理抓取（DetachableJoint） | ✅ | `gazebo_gripper_sim` 按 **label** 匹配（修 id 漂移导致的 grasp abort）；`parent_link=panda_link7` |
+| planning scene attach/detach | ✅ | `_object_pose_in_hand` 改固定手系偏移（避免占用时 `/scene_state` 查不到）；去掉冗余 world REMOVE（MoveIt 拒 diff） |
+| 放置高度 / 语义 offset | ✅ | `offset_resolver` 横向 dz 调到 0.025（0.05 弹飞 → 0.01 戳块 → 0.025） |
 | `allow_gripper_skip`（RViz 联调） | ✅ | `pick_place_params_rviz.yaml` |
-| `pick_object` / `place_at` action | 🟡 | smoke 可发 goal；RViz 无夹爪；位姿错时 `OUT_OF_REACH` |
-| 滑移检测 / 看门狗 / abort | 🟡 | 代码有；全栈未回归 |
-| 感知物体写入 planning scene | 🟡 | PR #8：pick 路径 sync/attach/detach 已实现（防 MoveIt 弧线撞块）；place 路径未回归 |
+| `sim_layout_fallback` | ✅ | 已关（`false`）——真视觉好了，fallback 会报 STALE/FAKE 位姿掩盖 S5 的 `OBJECT_NOT_VISIBLE` |
+| `pick_object` / `place_at` action | ✅ | smoke 端到端；MCP 跨容器同样跑通 |
+| 滑移检测 / 看门狗 / abort | 🟡 | 代码有；abort（S6）未端到端回归 |
 | `MOTION_COLLISION` 独立上报 | ❌ | 仍多映射为 `MOTION_PLANNING_FAILED` |
 
 **路径 A — Gazebo 单窗口（推荐，原 start-phase2-rviz 已改）**
@@ -89,13 +96,39 @@
 
 | 项 | 状态 | 备注 |
 |----|------|------|
-| `mcp_pick_place_brain.py` 四工具 + 错误 JSON | 🟡 | 需 ROS 栈在线；`requirements.txt` 已显式列出 Python `mcp` 依赖；MCP 客户端未验 |
-| 中间层三支柱（DESIGN §4.5：action library / robot context / plan executor） | 🟡 | 代码完整（`get_action_library` / `get_robot_context` / `execute_plan`）；未经 LLM 实测 |
-| 验收场景 S1–S6（DESIGN §3.5） | ❌ | 待 MCP 客户端接通后逐场景录验证；S5 失败反馈重规划是核心 |
+| `mcp_pick_place_brain.py` 四工具 + 错误 JSON | ✅ | 跨容器 MCP（`scripts/mcp_server_in_container.sh` + `docker exec -i`）接通；Claude Code 当客户端跑通 |
+| 中间层三支柱（DESIGN §4.5：action library / robot context / plan executor） | ✅ | `get_action_library` / `get_robot_context` / `execute_plan` 均实测；`parse_plan` 校验器经 4.1 实验 100% |
+| 验收场景 S1–S6（DESIGN §3.5） | 🟡 | **S1/S2/S3/S5 ✅**（S5 失败→重规划核心论点已演示）；**S4/S6 未跑** |
 | `prompts/llm_system_prompt.md` | ✅ | |
 | `config/mcp_client.example.json` | ✅ | |
+| Part 4 实验脚本（报告用） | 🟡 | 4.1 校验器、4.2 NL 鲁棒性（真 LLM）已出数；4.3 重复跑 WIP（`retract_arm` 回 home 不稳） |
 | `scripts/resolve_user_input.py`（Whisper） | 🟡 | 可选依赖未在课设硬件验证 |
 | 前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态） | ❌ | 仅 CLI；最简实现即可（CLI 富文本或单页 Web） |
+
+#### 验收场景明细（§3.5）
+
+| # | 指令 | 状态 | 备注 |
+|---|------|------|------|
+| S1 | 把红方块放到盘子里 | ✅ | 基线 grounding，scan→pick→place(above) 跑通 |
+| S2 | 把所有方块放进盘子 | ✅ | 对 scan 结果循环规划（pick→place）×N |
+| S3 | 交换红/绿方块位置 | ✅ | 无交换原语，经临时位推理；attach/detach 死锁修复后通 |
+| S4 | 把红方块叠到绿方块上 | ❌ | place 目标为另一方块；未跑 |
+| S5 | 执行中移走/藏目标 → 重规划 | ✅ | **核心**：失败注入→结构化错误→`get_robot_context`→重 scan/重规划→恢复 |
+| S6 | 执行中说"停" → abort | ❌ | 抢占中断；未端到端跑 |
+
+---
+
+### 报告 Part 4 — 实验验证
+
+通用性的**量化论证**（区别于 S1–S6 的定性演示）。脚本在 `scripts/`，提交于 `27d9718`。
+
+| 实验 | 脚本 | 测什么 | 结果 |
+|------|------|--------|------|
+| 4.1 计划校验 | `exp_4_1_plan_validation.py` | 20 计划（8 合法 + 12 非法/8 类）过生产 `parse_plan` | 合法接受 8/8、非法拒绝 12/12、误接受 0%、错误定位 10/10 |
+| 4.2 NL 鲁棒性 | `exp_4_2_nl_robustness.py` | 16 条改写指令 → 真 LLM（Anthropic 格式）→ 同一校验器 | 工具合法/参数/offset/顺序全 100%（13/13）；歧义请求澄清 3/3。模型实报 MiniMax-M3 |
+| 4.3 重复跑鲁棒性 | `exp_4_3_repeat_smoke.sh` + `retract_arm.py` | N 次 smoke，trial 间重置色块 + 暖感知 | 🟡 WIP：机械臂回 home 不稳 → 遮挡 → `UNKNOWN_OBJECT_ID`；待修 |
+
+> 4.2 的 key 走环境变量（`LLM_API_KEY`），脚本内无硬编码。4.3 报告口径：诚实写实际成功次数（"跑 3 次也比没有强"），**不要写成 100%**。
 
 ---
 
@@ -146,11 +179,12 @@
 
 | 优先级 | 项 | 影响 |
 |--------|-----|------|
-| P1 | smoke 全绿 | 伺服丢目标时用 fallback；优先抓方块而非蓝盘 |
-| P0 | Gazebo 臂 + MoveIt 控制器 **未对齐** | `start-phase2-gazebo` 待验 |
-| P1 | 多色块 HSV 仍不稳 | 常只稳检蓝盘；红/绿待调 |
+| P1 | **4.3 重复跑：臂回 home 不稳** | `retract_arm.py` 没真正归位 → 遮挡相机 → `UNKNOWN_OBJECT_ID`；阻塞 4.3 出数 |
+| P1 | S4 / S6 未跑 | 验收覆盖不全（6 选 4） |
+| P2 | `/scene_state` 在臂入画时报 STALE/FAKE | 验物理结果要"退臂 + 读相机图"，不能信 `/scene_state`（见 memory） |
+| P2 | 前端三栏 UI 缺失 | 仅 CLI；DESIGN §3.4 要求三块信息可见 |
 | P1 | 容器内 **NVIDIA 未透传** | 长期应用 GPU 渲染需修 compose |
-| P1 | HSV 只稳定检出部分色块 | LLM 任务可能找不到 `red_block_01` |
+| P2 | MCP 在全栈重启后断连 | 持久 server 用旧 graph init → 须 `/mcp` reconnect；无自动重连 |
 | P1 | WSLg Gazebo GUI 不稳定 | Phase 0/1 用 `PHASE01_USE_GUI=false`；只保留 `DISPLAY` 给 RGB-D sensor |
 | P2 | `bootstrap` / `rosdep` 不全自动 | 新环境需手动 `apt install ros-humble-libfranka` 等 |
 | P2 | 空 `.setup_assistant` 导致 MoveIt demo 崩溃 | 已用 `config/moveit_setup_assistant.yaml` 安装 |
@@ -171,6 +205,9 @@
 | 2026-06-02 | 同上 | `smoke`：pick 到 `pick_servo`（MoveIt 接近成功）；曾 `CONTROL_FAILED` 已修 |
 | 2026-06-02 | 同上 | Gazebo 空场景修复：SDF1.8+内联相机+server/GUI 分离启动；`stop_stack` 杀光 ign |
 | 2026-06-08 | WSL 本机 ROS 2 Humble，`DISPLAY=:0`，Gazebo GUI client disabled | `verify_phase0`：4/4 PASS（color hz≈8.95）；`verify_perception`：PASS（`blue_plate_01`，桌面 envelope PASS；红/绿 HSV 待调） |
+| 2026-06-13 | Docker `ros2_gazebo_dev`，真俯视相机 | 感知：红/绿/蓝三色稳检（根因是相机斜视，非渲染）；pick→place 端到端落盘 OK |
+| 2026-06-13 | 同上 + 跨容器 MCP（Claude Code 当客户端） | S1/S2/S3 跑通；**S5 失败→重规划核心闭环演示通过**（移走目标 → `OBJECT_NOT_VISIBLE` → 重 scan → 修补/报告） |
+| 2026-06-14 | 容器内（纯软件 + 真 LLM） | 4.1：8/8·12/12·0%·10/10 PASS；4.2：全 100%（13/13）+ 澄清 3/3，模型实报 MiniMax-M3；4.3 WIP |
 
 **Gazebo 看不见物体？** 先 `./scripts/run_in_container.sh stop`，再 `start-gazebo-desk`；关掉**所有**旧 Gazebo 窗口，等**新** GUI 弹出；在 3D 视图按 `r` 重置视角。
 
@@ -179,11 +216,13 @@
 ## 7. 建议下一步（按顺序）
 
 1. [x] 合并 Franka Gazebo 世界与 `pick_place_desk.sdf`（`gz_args` + 正确 launch 名）
-2. [ ] 在 Gazebo+臂路径跑通 `smoke_pick_place.sh`（真夹爪，关掉 `allow_gripper_skip`）
-3. [ ] 调 HSV，使红/绿块也进 `/scene_state`（蓝盘位姿已 OK；S2/S3/S4 场景需要至少红+绿+盘三个稳定 id）
-4. [ ] 配置 MCP 客户端，按 DESIGN §3.5 验收场景逐条实测：S1 基线 → S4 叠放 → S2 循环 → S3 交换 → S6 abort → **S5 失败反馈重规划（核心）**
-5. [x] 将当前工作区 **提交 git**（感知/TF/MoveIt setup 等）
-6. [ ] 最简前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态）
+2. [x] 在 Gazebo 路径跑通 pick→place 端到端落盘
+3. [x] 红/绿/蓝三块进 `/scene_state`（根因是相机斜视，已改真俯视）
+4. [x] 配置 MCP 客户端（跨容器），实测 S1/S2/S3/**S5（核心）**
+5. [x] 将当前工作区 **提交 git**（感知/TF/MoveIt/多步修复/Part4 实验）
+6. [ ] 修 4.3：`retract_arm.py` 真正让臂回 home（当前停在 (0.357,0.050,0.170)，遮挡相机）
+7. [ ] 补 **S4**（红叠绿）、**S6**（abort）两个验收场景
+8. [ ] 最简前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态）
 
 ---
 

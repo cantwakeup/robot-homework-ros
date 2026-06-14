@@ -103,7 +103,7 @@
 | `config/mcp_client.example.json` | ✅ | |
 | Part 4 实验脚本（报告用） | 🟡 | 4.1 校验器、4.2 NL 鲁棒性（真 LLM）已出数；4.3 重复跑 WIP（`retract_arm` 回 home 不稳） |
 | `scripts/resolve_user_input.py`（Whisper） | 🟡 | 可选依赖未在课设硬件验证 |
-| 前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态） | ❌ | 仅 CLI；最简实现即可（CLI 富文本或单页 Web） |
+| 前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态） | ✅ | `frontend/`（Vite+React+shadcn）；演示模式按真工具契约回放 S1/S3/S5，含 S5 失败重规划；实时栈接口预留 |
 
 #### 验收场景明细（§3.5）
 
@@ -182,7 +182,7 @@
 | P1 | **4.3 重复跑：臂回 home 不稳** | `retract_arm.py` 没真正归位 → 遮挡相机 → `UNKNOWN_OBJECT_ID`；阻塞 4.3 出数 |
 | P1 | S4 / S6 未跑 | 验收覆盖不全（6 选 4） |
 | P2 | `/scene_state` 在臂入画时报 STALE/FAKE | 验物理结果要"退臂 + 读相机图"，不能信 `/scene_state`（见 memory） |
-| P2 | 前端三栏 UI 缺失 | 仅 CLI；DESIGN §3.4 要求三块信息可见 |
+| P3 | 前端仅演示模式 | `frontend/` 已就绪；接实时栈需补 FastAPI+SSE 小桥（可选） |
 | P1 | 容器内 **NVIDIA 未透传** | 长期应用 GPU 渲染需修 compose |
 | P2 | MCP 在全栈重启后断连 | 持久 server 用旧 graph init → 须 `/mcp` reconnect；无自动重连 |
 | P1 | WSLg Gazebo GUI 不稳定 | Phase 0/1 用 `PHASE01_USE_GUI=false`；只保留 `DISPLAY` 给 RGB-D sensor |
@@ -222,7 +222,8 @@
 5. [x] 将当前工作区 **提交 git**（感知/TF/MoveIt/多步修复/Part4 实验）
 6. [ ] 修 4.3：`retract_arm.py` 真正让臂回 home（当前停在 (0.357,0.050,0.170)，遮挡相机）
 7. [ ] 补 **S4**（红叠绿）、**S6**（abort）两个验收场景
-8. [ ] 最简前端三栏 UI（DESIGN §3.4：用户输入 / LLM 规划 / 执行状态）
+8. [x] 最简前端三栏 UI（DESIGN §3.4）——`frontend/`，演示模式可独立运行
+9. [ ]（可选）前端接实时栈：FastAPI+SSE 小桥，把 `useRunner` 回放换成订阅
 
 ---
 

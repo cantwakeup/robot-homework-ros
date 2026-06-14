@@ -40,15 +40,47 @@ pnpm build      # 产物在 dist/
 这种形态**不依赖 ROS 栈**，适合答辩演示与离线展示。脚本里的 `StepResult` 形状与实时栈完全一致——
 接真数据只是把回放换成订阅。
 
-### 2) 实时模式（接 ROS 栈，预留）
+### 2) 实时模式（镜像 Claude Code ↔ MCP，已实现）
 
-`vite.config.ts` 已把 `/api` 代理到 `http://127.0.0.1:8000`。要接实时栈，加一个小桥（FastAPI/Flask）：
+演示时 **LLM 就是 Claude Code**——它通过 MCP 工具驱动机械臂。前端不接 LLM API、不发指令，
+它是一个**观察窗**：把这条 stdio 链路上每个工具调用/结果镜像出来。
 
-1. 接收用户指令 → 调 LLM（Anthropic/MiniMax 格式，见 `scripts/exp_4_2_nl_robustness.py`）生成 plan。
-2. 把 plan 经 MCP（`scripts/mcp_server_in_container.sh`）或直接 ROS action 发到执行层。
-3. 用 SSE/WebSocket 把 `Turn` / `StepResult`（与 `src/lib/types.ts` 同构）推给前端。
+```
+你在 Claude Code 里说“把红方块放到盘子里”
+  → Claude Code(LLM) 调 MCP 工具 scan/pick/place
+  → MCP server 执行 + ui_events.emit_*（HTTP POST，stdout 不受污染）
+  → bridge/server.py 用 SSE 转发
+  → 前端「实时」模式三栏实时刷新
+```
 
-前端侧把 `useRunner` 的脚本回放换成订阅 `/api/run`（SSE）即可，三栏组件不用改。
+**启动（三步）：**
+
+```bash
+# 1) 事件桥（host 侧，浏览器能直连）
+python3 frontend/bridge/server.py            # :8000，纯 stdlib，无需 pip
+
+# 2) 前端（切到右上角“实时”）
+pnpm dev                                       # :5173，/api 代理到 :8000
+
+# 3) MCP server 带上 UI_BRIDGE_URL 启动
+#    （容器是 network_mode: host，127.0.0.1 直通）
+UI_BRIDGE_URL=http://127.0.0.1:8000 \
+  bash scripts/mcp_server_in_container.sh      # 或在容器内直接 export 后跑 brain
+```
+
+`UI_BRIDGE_URL` 未设置时，`ui_events` 全程 no-op——生产/无头运行完全不受影响。
+
+工具流（scan/pick/place/get_robot_context）会自动出现在面板。用户指令与最终回复是
+Claude Code 在对话里说的、不走工具，所以默认不自动镜像；演示时如需把它们也显示出来，
+向桥补一条事件即可：
+
+```bash
+curl -s -XPOST localhost:8000/api/ingest -H 'content-type: application/json' \
+  -d '{"type":"user_instruction","text":"把红方块放到盘子里"}'
+```
+
+实现：`src/lib/useLiveRun.ts` 订阅 `/api/events`，把事件翻译成与演示模式同构的
+`Turn`/`StepResult`，所以三栏组件零改动。
 
 ## 目录
 

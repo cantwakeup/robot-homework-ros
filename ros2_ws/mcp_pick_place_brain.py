@@ -48,6 +48,7 @@ from panda_pick_place.plan_executor import (  # noqa: E402
     parse_plan,
 )
 from panda_pick_place.robot_context import RobotContextBuilder  # noqa: E402
+from panda_pick_place import ui_events  # noqa: E402 — frontend transparency bridge (no-op unless UI_BRIDGE_URL set)
 
 
 ACTION_TIMEOUT_SEC = 180.0
@@ -62,6 +63,8 @@ class PickPlaceMcpBridge(Node):
         self._active_task: str | None = None
         self._last_error: dict | None = None
         self._recent_events: list[dict] = []
+        # Args of the in-flight tool, captured for the UI mirror (ui_events).
+        self._last_tool_args: dict | None = None
         self.create_subscription(SceneState, "/scene_state", self._on_scene, 10)
 
         self._scan_client = self.create_client(TriggerScan, "/perception/trigger_scan")
@@ -442,11 +445,26 @@ class PickPlaceMcpBridge(Node):
                 "suggestion": payload.get("suggestion"),
                 "recorded_at": utc_now_iso(),
             }
+
+        # Mirror every tool result to the operator-console frontend. This is the
+        # single point every result flows through (incl. execute_plan sub-steps),
+        # so the UI sees the same Observations the LLM sees. No-op unless the
+        # UI bridge is configured; never blocks or raises (see ui_events).
+        ui_events.emit_tool_result(tool, self._last_tool_args, result_json)
+        self._last_tool_args = None
         return result_json
 
 
 mcp = FastMCP("Panda_PickPlace")
 ros_node: PickPlaceMcpBridge | None = None
+
+
+def _ui_begin(tool: str, args: dict) -> None:
+    """Announce a tool call to the UI and stash its args for the result mirror.
+    No-op unless UI_BRIDGE_URL is set; never raises."""
+    if ros_node is not None:
+        ros_node._last_tool_args = args
+    ui_events.emit_tool_start(tool, args)
 
 
 @mcp.tool()
@@ -469,7 +487,10 @@ def get_robot_context() -> str:
     """返回当前场景、依赖 readiness、工作空间和建议下一步。"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
-    return ros_node.get_robot_context()
+    _ui_begin("get_robot_context", {})
+    result = ros_node.get_robot_context()
+    ui_events.emit_tool_result("get_robot_context", {}, result)
+    return result
 
 
 @mcp.tool()
@@ -477,6 +498,11 @@ def execute_plan(plan_json: str) -> str:
     """校验并执行短线性计划。plan_json 是 [{"tool": "...", "args": {...}}] 的 JSON 字符串。"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    # Announce the whole plan; each sub-step still mirrors via _record_tool_result.
+    try:
+        ui_events.emit("plan_start", plan=json.loads(plan_json))
+    except Exception:  # noqa: BLE001
+        ui_events.emit("plan_start", plan=[])
     return ros_node.execute_plan(plan_json)
 
 
@@ -485,6 +511,7 @@ def scan_scene() -> str:
     """扫描桌面场景，返回可见物体的 id 列表（不含坐标）。"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    _ui_begin("scan_scene", {})
     return ros_node.scan_scene()
 
 
@@ -493,6 +520,7 @@ def pick_object(id: str) -> str:
     """抓起指定 id 的物体。阻塞直到成功或失败。"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    _ui_begin("pick_object", {"id": id})
     return ros_node.pick_object(id)
 
 
@@ -501,6 +529,7 @@ def place_at(target_id: str, offset: str) -> str:
     """把手中物体放到 target_id 的语义位置。offset: above/left_of/right_of/front_of/behind"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    _ui_begin("place_at", {"target_id": target_id, "offset": offset})
     return ros_node.place_at(target_id, offset)
 
 
@@ -509,6 +538,7 @@ def abort_current_task() -> str:
     """抢占中断当前正在执行的 pick/place。"""
     if ros_node is None:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    _ui_begin("abort_current_task", {})
     return ros_node.abort_current_task()
 
 

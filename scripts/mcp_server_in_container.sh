@@ -12,7 +12,13 @@ set -euo pipefail
 
 CONTAINER="${ROS_CONTAINER:-ros2_gazebo_dev}"
 
-exec docker exec -i "$CONTAINER" bash -lc '
+# Optional operator-console mirror: if UI_BRIDGE_URL is set on the host, pass it
+# through so the MCP server posts tool events to the SSE bridge (frontend live
+# mode). The container uses network_mode: host, so http://127.0.0.1:8000 reaches
+# the host-side bridge directly. Unset -> server runs identically with no mirror.
+UI_BRIDGE_URL="${UI_BRIDGE_URL:-}"
+
+exec docker exec -i -e "UI_BRIDGE_URL=${UI_BRIDGE_URL}" "$CONTAINER" bash -lc '
   source /opt/ros/humble/setup.bash >/dev/null 2>&1
   source /root/ros2_ws/install/setup.bash >/dev/null 2>&1
   cd /root/ros2_ws

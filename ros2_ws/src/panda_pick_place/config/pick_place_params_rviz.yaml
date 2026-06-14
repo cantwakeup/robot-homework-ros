@@ -42,8 +42,10 @@ perception_node:
     base_frame: "panda_link0"
     stale_after_sec: 10.0
     min_contour_area: 50.0
-    # Gazebo ogre often renders blocks without usable hue; use desk SDF layout for RViz联调.
-    sim_layout_fallback: true
+    # Real HSV vision now works (top-down camera fix), so the SDF-layout fallback is OFF:
+    # it would report STALE/FAKE positions for objects that have actually been removed/hidden,
+    # which masks the OBJECT_NOT_VISIBLE failure that S5 (failure->replan) needs to surface.
+    sim_layout_fallback: false
     use_camera_info_frame: true
     depth_is_range: true
     override_camera_intrinsics: true

@@ -18,7 +18,7 @@
 | Phase 2 内环 pick/place | ✅ | pick→place 端到端落盘（id/grasp/attach/detach 四 bug 已修，放置高度调好） |
 | MCP 中间层 | ✅ | `mcp_pick_place_brain.py` 完整；跨容器 MCP 接通，Claude Code 当客户端跑通 |
 | LLM / 语音外环 | 🟡 | prompt + 三支柱（DESIGN §4.5）完整且实测；S1/S2/S3/S5 已演示；S4/S6 + 前端 + Whisper 待补 |
-| 验收场景 S1–S6（§3.5） | 🟡 | **S1/S5 真全栈端到端✅✅**（S5 核心，非脚本）；S2/S3 ✅；S4/S6 未跑 |
+| 验收场景 S1–S6（§3.5） | 🟡 | **S1/S5/S6 真全栈端到端✅✅**（S5 核心；S6 修了 abort 真 bug）；S2/S3 ✅；S4 拆解对但卡物理夹取 |
 | 实时前端（Claude Code 当 LLM ↔ MCP ↔ SSE 镜像） | ✅ | 真栈下验证：MCP 工具流 + announce 经桥实时推送，三栏同步 Gazebo 真臂动作 |
 | Part 4 实验（报告） | 🟡 | 4.1 ✅ / 4.2 ✅（真 LLM）/ 4.3 🟡 WIP（机械臂回 home 不稳） |
 | Git | ✅ | 当前基线已提交；后续协作改动按分支/PR 记录 |
@@ -113,9 +113,9 @@
 | S1 | 把红方块放到盘子里 | ✅✅ | 基线 grounding，scan→pick→place(above)。**真全栈 + 实时前端 2026-06-14 跑通** |
 | S2 | 把所有方块放进盘子 | ✅ | 对 scan 结果循环规划（pick→place）×N |
 | S3 | 交换红/绿方块位置 | ✅ | 无交换原语，经临时位推理；attach/detach 死锁修复后通 |
-| S4 | 把红方块叠到绿方块上 | ❌ | place 目标为另一方块；未跑 |
+| S4 | 把红方块叠到绿方块上 | 🟡 | 拆解正确（pick 红→place_at 绿,above，目标为方块）；卡在 Gazebo 物理夹取脆弱（下降碰移方块 + 夹爪 status=6 abort），非通用性问题。见 [[grasp-sim-blockers]] |
 | S5 | 执行中移走/藏目标 → 重规划 | ✅✅ | **核心**：失败→结构化错误→`get_robot_context`→重 scan→诚实报告。**真全栈非脚本 2026-06-14 跑通**（set_pose 挪走绿块→`UNKNOWN_OBJECT_ID`）|
-| S6 | 执行中说"停" → abort | ❌ | 抢占中断；未端到端跑 |
+| S6 | 执行中说"停" → abort | ✅✅ | **真全栈 2026-06-14 跑通**：pick 阻塞中调 `/pick_place/abort`→action 返回 `SERVO_ABORTED`。修了真 bug：abort 标志原只在 servo 循环查，`skip_all_servo` 下宏观运动跑完误报 success（commit 1fd312a）|
 
 > 图例：`✅` 已验证（含演示模式）；`✅✅` **真全栈 + 真 MCP（Claude Code 当客户端）+ 实时前端**端到端。
 

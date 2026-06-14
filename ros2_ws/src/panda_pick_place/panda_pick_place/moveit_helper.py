@@ -22,10 +22,14 @@ from .workspace_envelope import DEFAULT_ENVELOPE
 # rotation about X (1,0,0,0) gives a perfectly vertical top-down grasp, fingers horizontal.
 # Do NOT reuse live EE orientation — it drifts during position-only goals.
 _GRASP_EE_QUAT = (1.0, 0.0, 0.0, 0.0)  # xyzw
-# Orientation tolerance for the top-down grasp. 0.35 rad was too loose (hand tilted off
-# the block); 0.1 rad was too tight for the planner near the workspace edge. 0.2 is a
-# plannable middle ground.
-_ORIENTATION_TOLERANCE = 0.2
+# Orientation tolerance for the top-down grasp, split per axis. Flatness of the
+# placed block depends on ROLL/PITCH (flange X/Y): a loose value here lets IK settle
+# the hand tilted, so the block lands slanted. YAW (flange Z, rotation about the
+# vertical) doesn't affect flatness and is the axis the planner most needs freedom on
+# near the workspace edge — keep it loose. (Old: 0.2 on all three -> ~11° tilt; 0.35
+# too loose; 0.1 on all three failed to plan at the edge.)
+_ORIENTATION_TOL_ROLL_PITCH = 0.05   # ~3° — keeps the block visibly flat
+_ORIENTATION_TOL_YAW = 0.5           # ~29° — harmless for flatness, helps planning
 # Position constraint sphere radius. 2cm let the hand land 10+cm off after IK; 5mm was so
 # tight MoveIt failed to plan. 1cm is within the gripper's ~3.5cm grasp tolerance and
 # still plannable.
@@ -114,9 +118,12 @@ class MoveItHelper:
         orient.header.frame_id = self._planning_frame
         orient.link_name = self._ee_link
         orient.orientation = pose.orientation
-        orient.absolute_x_axis_tolerance = _ORIENTATION_TOLERANCE
-        orient.absolute_y_axis_tolerance = _ORIENTATION_TOLERANCE
-        orient.absolute_z_axis_tolerance = _ORIENTATION_TOLERANCE
+        # Flange Z points straight down (top-down grasp), so flange X/Y are the
+        # horizontal tilt axes (roll/pitch) that must stay tight for a flat block;
+        # flange Z is yaw about the vertical — loosen it for plannability.
+        orient.absolute_x_axis_tolerance = _ORIENTATION_TOL_ROLL_PITCH
+        orient.absolute_y_axis_tolerance = _ORIENTATION_TOL_ROLL_PITCH
+        orient.absolute_z_axis_tolerance = _ORIENTATION_TOL_YAW
         orient.weight = 1.0
 
         goal.request.goal_constraints = [

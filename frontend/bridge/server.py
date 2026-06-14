@@ -155,6 +155,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/api/ingest"):
             self.send_error(404, "not found")
             return
+        # CSRF guard: a page in the operator's browser could fire a "simple" POST
+        # at 127.0.0.1:8000 and inject fake events. The legit producer is
+        # ui_events.py (no Origin header at all); a browser always sends Origin.
+        # So reject any request that carries an Origin not on the allowlist.
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in _ALLOWED_ORIGINS:
+            self.send_error(403, "origin not allowed")
+            return
         try:
             length = int(self.headers.get("content-length", 0))
         except (TypeError, ValueError):

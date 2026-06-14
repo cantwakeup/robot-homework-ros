@@ -246,6 +246,12 @@ class ExecutorNode(Node):
         response.what_was_aborted = what or "idle"
         return response
 
+    def _aborted(self, goal_handle) -> bool:
+        """True if a preemptive abort/cancel is pending. Checked between macro MoveIt
+        moves so abort works even under skip_all_servo (the servo loop, which also
+        checks self._abort, is skipped then — see DESIGN §4.4 / S6)."""
+        return self._abort.is_set() or goal_handle.is_cancel_requested
+
     def _lookup(self, object_id: str) -> PoseStamped | None:
         if self._scene is None:
             return None
@@ -344,6 +350,9 @@ class ExecutorNode(Node):
             ok, code, reason = self._moveit.move_to_xyz(ee[0], ee[1], clearance_z)
             if not ok:
                 return ok, code, reason
+
+        if self._aborted(goal_handle):
+            return False, ErrorCode.SERVO_ABORTED, "被中断"
 
         # Lateral move over the plate at clearance height: free-space, keep OMPL joint-space.
         self._publish_feedback(goal_handle, "place_clearance_translate", 0.16)
@@ -540,10 +549,20 @@ class ExecutorNode(Node):
             goal_handle.abort()
             return result
 
+        if self._aborted(goal_handle):
+            result = self._make_error_result(PickObject.Result(), ErrorCode.SERVO_ABORTED, "被中断")
+            goal_handle.abort()
+            return result
+
         self._publish_feedback(goal_handle, "pick_approach", 0.15)
         ok, code, reason = self._moveit.move_to_xyz(x, y, approach_z)
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
+            goal_handle.abort()
+            return result
+
+        if self._aborted(goal_handle):
+            result = self._make_error_result(PickObject.Result(), ErrorCode.SERVO_ABORTED, "被中断")
             goal_handle.abort()
             return result
 
@@ -692,6 +711,11 @@ class ExecutorNode(Node):
             return result
 
         self._sync_planning_world(exclude_ids=(self._held_object_id or "",))
+
+        if self._aborted(goal_handle):
+            result = self._make_error_result(PlaceAt.Result(), ErrorCode.SERVO_ABORTED, "被中断")
+            goal_handle.abort()
+            return result
 
         self._publish_feedback(goal_handle, "place_approach", 0.2)
         self.get_logger().info(f"place approach: target_id={target_id}; offset={offset}")

@@ -70,14 +70,16 @@ UI_BRIDGE_URL=http://127.0.0.1:8000 \
 
 `UI_BRIDGE_URL` 未设置时，`ui_events` 全程 no-op——生产/无头运行完全不受影响。
 
-工具流（scan/pick/place/get_robot_context）会自动出现在面板。用户指令与最终回复是
-Claude Code 在对话里说的、不走工具，所以默认不自动镜像；演示时如需把它们也显示出来，
-向桥补一条事件即可：
+工具流（scan/pick/place/get_robot_context）会自动出现在面板。用户指令与最终回复
+不走机器人工具，由 LLM 通过 **`announce`** 工具同步到前端（系统 prompt 已要求：
+任务开始 `announce(phase="instruction", ...)`、结束 `announce(phase="report_ok|report_failed|report_aborted", ...)`）。
+`announce` 仅作界面透明化、不影响机器人，无前端时也安全 no-op。
 
-```bash
-curl -s -XPOST localhost:8000/api/ingest -H 'content-type: application/json' \
-  -d '{"type":"user_instruction","text":"把红方块放到盘子里"}'
-```
+> 也可手动补事件（调试用）：
+> ```bash
+> curl -s -XPOST localhost:8000/api/ingest -H 'content-type: application/json' \
+>   -d '{"type":"user_instruction","text":"把红方块放到盘子里"}'
+> ```
 
 实现：`src/lib/useLiveRun.ts` 订阅 `/api/events`，把事件翻译成与演示模式同构的
 `Turn`/`StepResult`，所以三栏组件零改动。

@@ -25,14 +25,31 @@ Run on the host (browser side), then point the MCP server at it:
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HOST = "0.0.0.0"
-PORT = 8000
+# Bind to loopback only. The MCP container uses network_mode: host, so it reaches
+# the bridge at 127.0.0.1 directly; nothing off-host should be able to inject
+# events into the operator UI or read the SSE stream. Override with UI_BRIDGE_HOST
+# only if you knowingly need LAN access (then add auth — see do_POST notes).
+HOST = os.environ.get("UI_BRIDGE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("UI_BRIDGE_PORT", "8000"))
+
+# Only echo CORS for the Vite dev origins; the browser talks to /api via Vite's
+# proxy in practice, but a direct cross-origin fetch must not get a wildcard ACAO.
+_ALLOWED_ORIGINS = {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",  # vite preview
+    "http://127.0.0.1:4173",
+}
+
+# Cap ingest bodies — events are tiny JSON; anything large is abuse/accident.
+MAX_INGEST_BYTES = 64 * 1024
 
 # Each connected browser gets a Queue; ingest fans events into all of them.
 _subscribers: set[queue.Queue] = set()
@@ -65,7 +82,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        # Echo Origin only if allowlisted; never wildcard.
+        origin = self.headers.get("Origin")
+        if origin in _ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Headers", "content-type")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
@@ -134,14 +155,26 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/api/ingest"):
             self.send_error(404, "not found")
             return
-        length = int(self.headers.get("content-length", 0))
+        try:
+            length = int(self.headers.get("content-length", 0))
+        except (TypeError, ValueError):
+            self.send_error(400, "bad content-length")
+            return
+        if length > MAX_INGEST_BYTES:
+            self.send_error(413, "payload too large")
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             event = json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
             self.send_error(400, "bad json")
             return
+        # Re-serialize defensively: the replay buffer keeps only what we can
+        # re-emit, and MAX_INGEST_BYTES already bounds the size.
         event.setdefault("ts", time.time())
+        if not isinstance(event.get("type"), str):
+            self.send_error(400, "missing event type")
+            return
         _broadcast(event)
         self.send_response(204)
         self._cors()

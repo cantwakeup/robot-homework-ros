@@ -482,6 +482,42 @@ def get_action_library() -> str:
     )
 
 
+_ANNOUNCE_PHASES = {
+    "instruction": None,
+    "report_ok": "ok",
+    "report_failed": "failed",
+    "report_aborted": "aborted",
+}
+
+
+@mcp.tool()
+def announce(phase: str, text: str) -> str:
+    """把当前自然语言上下文同步到操作台前端（仅用于界面透明化，不影响机器人）。
+
+    在开始一个任务时先用 phase="instruction" 传用户的原始指令；任务结束时用
+    phase="report_ok" / "report_failed" / "report_aborted" 之一传给用户的最终回复。
+    前端三栏的「用户输入」与「执行状态·回复（含成功/失败/中断配色）」会据此刷新。
+    这是软性的展示工具，可调用零次或多次，不影响机器人行为。
+
+    Args:
+        phase: "instruction" | "report_ok" | "report_failed" | "report_aborted"
+        text:  要显示的自然语言文本（指令原文，或最终回复）
+
+    未配置前端桥（UI_BRIDGE_URL 未设）时也返回 ok，只是不产生可见效果。
+    """
+    phase = (phase or "").strip().lower()
+    if phase not in _ANNOUNCE_PHASES:
+        return failed(
+            ErrorCode.INTERNAL_ERROR,
+            f"announce 的 phase 必须是 {sorted(_ANNOUNCE_PHASES)} 之一",
+        )
+    if phase == "instruction":
+        ui_events.emit_user_instruction(text)
+    else:
+        ui_events.emit_report(text, status=_ANNOUNCE_PHASES[phase])
+    return ok(phase=phase)
+
+
 @mcp.tool()
 def get_robot_context() -> str:
     """返回当前场景、依赖 readiness、工作空间和建议下一步。"""

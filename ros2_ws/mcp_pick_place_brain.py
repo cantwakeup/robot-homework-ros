@@ -264,7 +264,10 @@ class PickPlaceMcpBridge(Node):
         Uses /panda_arm_controller/follow_joint_trajectory rather than MoveIt: the
         controller tracks a joint trajectory even when MoveIt would fail to plan
         from a near-singular parked pose after a pick/place."""
-        if not self._home_client.wait_for_server(timeout_sec=1.0):
+        # Use server_is_ready(), not wait_for_server(): the latter blocks via
+        # self._node.context.ok() and per CLAUDE.md ("致命修复 3") we never block
+        # the main thread with ROS calls in this server.
+        if not self._home_client.server_is_ready():
             return self._record_tool_result(
                 "home_arm",
                 failed(ErrorCode.INTERNAL_ERROR, "panda_arm_controller 未就绪"),

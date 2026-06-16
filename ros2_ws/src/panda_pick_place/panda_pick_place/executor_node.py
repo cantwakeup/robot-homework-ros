@@ -8,16 +8,18 @@ import time
 from typing import Callable
 
 import rclpy
+from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped, TransformStamped
 from pick_place_msgs.action import PickObject, PlaceAt
 from pick_place_msgs.srv import AbortTask
-from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from scene_state_msgs.msg import SceneState
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
+from trajectory_msgs.msg import JointTrajectoryPoint
 
 from .errors import ErrorCode, DEFAULT_SUGGESTIONS
 from .gripper_helper import GripperHelper
@@ -67,6 +69,16 @@ class ExecutorNode(Node):
         self.declare_parameter("allow_gripper_skip", False)
         self.declare_parameter("hand_frame", "panda_hand")
         self.declare_parameter("use_planning_scene_attach", True)
+        # On a recoverable mid-task failure (planning failed / grasp aborted / servo
+        # timeout — NOT abort, OUT_OF_REACH, or unknown id), home the arm and retry up
+        # to this many extra times. This mirrors the manual home+retry recovery and
+        # absorbs the sim's transient planning/occlusion fragility.
+        self.declare_parameter("max_recovery_retries", 1)
+        self.declare_parameter("arm_controller_traj_action", "/panda_arm_controller/follow_joint_trajectory")
+        # Panda "ready" joint configuration for recovery homing.
+        self.declare_parameter(
+            "home_joint_positions", [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785],
+        )
 
         self._cb_group = ReentrantCallbackGroup()
         self._abort = threading.Event()
@@ -105,6 +117,14 @@ class ExecutorNode(Node):
             self,
             planning_frame=planning_frame,
             attach_link=self.get_parameter("hand_frame").value,
+        )
+        # Direct controller client for recovery homing — reliable even when MoveIt
+        # would fail to plan from a near-singular parked pose.
+        self._home_traj_client = ActionClient(
+            self,
+            FollowJointTrajectory,
+            self.get_parameter("arm_controller_traj_action").value,
+            callback_group=self._cb_group,
         )
 
         self.create_subscription(SceneState, "/scene_state", self._on_scene, 10)
@@ -287,6 +307,51 @@ class ExecutorNode(Node):
         result.reason = reason
         result.suggestion = DEFAULT_SUGGESTIONS.get(code, DEFAULT_SUGGESTIONS[ErrorCode.INTERNAL_ERROR])
         return result
+
+    # Failures worth a home-and-retry: transient sim fragility (planning slop from a
+    # parked pose, grasp gate missing an occluded block, servo not converging). NOT
+    # retried: SERVO_ABORTED (user intent), OUT_OF_REACH / UNKNOWN_OBJECT_ID /
+    # OBJECT_NOT_VISIBLE (world problems a retry can't fix), MOTION_COLLISION.
+    _RECOVERABLE_CODES = frozenset({
+        ErrorCode.MOTION_PLANNING_FAILED,
+        ErrorCode.GRASP_PLANNING_FAILED,
+        ErrorCode.SERVO_TIMEOUT,
+    })
+
+    def _home_arm_for_recovery(self, timeout_sec: float = 12.0) -> bool:
+        """Send the arm to the ready pose via the controller (not MoveIt, which can
+        fail to plan from a near-singular parked pose). Returns True if it reached."""
+        if not self._home_traj_client.server_is_ready():
+            self.get_logger().warning("recovery home: arm controller not ready")
+            return False
+        positions = [float(v) for v in self.get_parameter("home_joint_positions").value]
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = [
+            "panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4",
+            "panda_joint5", "panda_joint6", "panda_joint7",
+        ]
+        point = JointTrajectoryPoint()
+        point.positions = positions
+        point.time_from_start.sec = 4
+        goal.trajectory.points = [point]
+
+        send_future = self._home_traj_client.send_goal_async(goal)
+        if not self._spin_until(send_future, 5.0):
+            return False
+        handle = send_future.result()
+        if handle is None or not handle.accepted:
+            return False
+        result_future = handle.get_result_async()
+        if not self._spin_until(result_future, timeout_sec):
+            return False
+        wrapped = result_future.result()
+        return bool(wrapped and wrapped.result and wrapped.result.error_code == 0)
+
+    def _spin_until(self, future, timeout_sec: float) -> bool:
+        deadline = time.monotonic() + timeout_sec
+        while rclpy.ok() and not future.done() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return future.done()
 
     def _link8_grasp_z(self, object_z: float) -> float:
         """Flange height so finger tips reach object center (link8 is ~10.3cm above fingers)."""
@@ -486,6 +551,44 @@ class ExecutorNode(Node):
             return False, ErrorCode.GRIPPER_SLIPPED, f"{object_id} 仍在桌面高度，疑似滑落"
         return True, ErrorCode.INTERNAL_ERROR, ""
 
+    def _run_with_recovery(self, goal_handle, label: str, body):
+        """Run a pick/place body, terminalizing the goal once at the end.
+
+        Bodies now only build and return a result (success or error); they no longer
+        call goal_handle.succeed()/abort(). On a recoverable failure code, home the arm
+        and retry up to max_recovery_retries times before terminalizing as aborted."""
+        max_retries = int(self.get_parameter("max_recovery_retries").value)
+        attempt = 0
+        result = body()
+        while (
+            not result.success
+            and attempt < max_retries
+            and not self._abort.is_set()
+            and self._is_recoverable(result.code)
+        ):
+            attempt += 1
+            self.get_logger().warning(
+                f"{label}: attempt {attempt} recovering from code={result.code} "
+                f"reason={result.reason!r} — homing arm and retrying",
+            )
+            homed = self._home_arm_for_recovery()
+            self.get_logger().info(f"{label}: recovery home {'ok' if homed else 'FAILED'}")
+            if self._abort.is_set():
+                break
+            result = body()
+
+        if result.success:
+            goal_handle.succeed()
+        else:
+            goal_handle.abort()
+        return result
+
+    @classmethod
+    def _is_recoverable(cls, code: str | None) -> bool:
+        if not code:
+            return False
+        return any(code == c.value for c in cls._RECOVERABLE_CODES)
+
     def _execute_pick(self, goal_handle):
         self._abort.clear()
         object_id = goal_handle.request.object_id
@@ -496,7 +599,10 @@ class ExecutorNode(Node):
         self._current_task = f"pick_object({object_id})"
         started_at = time.monotonic()
         try:
-            result = self._execute_pick_body(goal_handle, object_id)
+            result = self._run_with_recovery(
+                goal_handle, f"pick({object_id})",
+                lambda: self._execute_pick_body(goal_handle, object_id),
+            )
             self.get_logger().info(
                 f"pick execute result: object_id={object_id}; success={result.success}; "
                 f"code={result.code or 'none'}; elapsed={time.monotonic() - started_at:.1f}s; "
@@ -518,7 +624,6 @@ class ExecutorNode(Node):
                 result = self._make_error_result(PickObject.Result(), ErrorCode.OBJECT_NOT_VISIBLE, f"{object_id} 已过期")
             else:
                 result = self._make_error_result(PickObject.Result(), ErrorCode.UNKNOWN_OBJECT_ID, f"blackboard 无 {object_id}")
-            goal_handle.abort()
             return result
 
         table_z = target.pose.position.z
@@ -527,7 +632,6 @@ class ExecutorNode(Node):
         approach_z = link8_grasp_z + float(self.get_parameter("approach_height_m").value)
         if DEFAULT_ENVELOPE.check_or_error(x, y, approach_z):
             result = self._make_error_result(PickObject.Result(), ErrorCode.OUT_OF_REACH, f"{object_id} 超出工作空间")
-            goal_handle.abort()
             return result
 
         # Include the target block as a collision object so MoveIt routes the approach
@@ -539,31 +643,26 @@ class ExecutorNode(Node):
         ok, code, reason = self._ensure_gripper()
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         self._publish_feedback(goal_handle, "pick_open_gripper", 0.05)
         ok, code, reason = self._gripper_open()
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         if self._aborted(goal_handle):
             result = self._make_error_result(PickObject.Result(), ErrorCode.SERVO_ABORTED, "被中断")
-            goal_handle.abort()
             return result
 
         self._publish_feedback(goal_handle, "pick_approach", 0.15)
         ok, code, reason = self._moveit.move_to_xyz(x, y, approach_z)
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         if self._aborted(goal_handle):
             result = self._make_error_result(PickObject.Result(), ErrorCode.SERVO_ABORTED, "被中断")
-            goal_handle.abort()
             return result
 
         pre_z = link8_grasp_z + float(self.get_parameter("pre_grasp_height_m").value)
@@ -571,7 +670,6 @@ class ExecutorNode(Node):
         ok, code, reason = self._moveit.move_to_xyz(x, y, pre_z)
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         # Hand is now directly above the block. Drop the block from the collision world so
@@ -594,7 +692,6 @@ class ExecutorNode(Node):
         )
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         self._publish_feedback(goal_handle, "pick_grasp", 0.7)
@@ -602,7 +699,6 @@ class ExecutorNode(Node):
         ok, code, reason = self._gripper_close()
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         # Planning-scene attach is collision bookkeeping for carry-time avoidance; the
@@ -620,27 +716,23 @@ class ExecutorNode(Node):
         ok, code, reason = self._lift_ee(self.get_parameter("lift_height_m").value)
         if not ok:
             result = self._make_error_result(PickObject.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         if self._gripper.ready() and self._allow_gripper_skip():
             ok, code, reason = self._verify_held(object_id, table_z)
             if not ok:
                 result = self._make_error_result(PickObject.Result(), code, reason)
-                goal_handle.abort()
                 self._current_task = ""
                 return result
         elif self._gripper.ready() and not self._allow_gripper_skip():
             ok, code, reason = self._verify_real_grasp(object_id, ee_z_before)
             if not ok:
                 result = self._make_error_result(PickObject.Result(), code, reason)
-                goal_handle.abort()
                 return result
 
         self._held_object_id = object_id
         result = PickObject.Result()
         result.success = True
-        goal_handle.succeed()
         return result
 
     def _execute_place(self, goal_handle):
@@ -654,7 +746,10 @@ class ExecutorNode(Node):
         self._current_task = f"place_at({target_id}, {offset})"
         started_at = time.monotonic()
         try:
-            result = self._execute_place_body(goal_handle, target_id, offset)
+            result = self._run_with_recovery(
+                goal_handle, f"place({target_id},{offset})",
+                lambda: self._execute_place_body(goal_handle, target_id, offset),
+            )
             self.get_logger().info(
                 f"place execute result: target_id={target_id}; offset={offset}; success={result.success}; "
                 f"code={result.code or 'none'}; elapsed={time.monotonic() - started_at:.1f}s; "
@@ -674,7 +769,6 @@ class ExecutorNode(Node):
         if offset not in VALID_OFFSETS:
             self.get_logger().warning(f"place rejected: unsupported offset={offset}")
             result = self._make_error_result(PlaceAt.Result(), ErrorCode.INTERNAL_ERROR, f"不支持 offset: {offset}")
-            goal_handle.abort()
             return result
 
         base = self._lookup(target_id)
@@ -685,7 +779,6 @@ class ExecutorNode(Node):
                 result = self._make_error_result(PlaceAt.Result(), ErrorCode.OBJECT_NOT_VISIBLE, f"{target_id} 已过期")
             else:
                 result = self._make_error_result(PlaceAt.Result(), ErrorCode.UNKNOWN_OBJECT_ID, f"blackboard 无 {target_id}")
-            goal_handle.abort()
             return result
 
         try:
@@ -693,7 +786,6 @@ class ExecutorNode(Node):
         except ValueError as exc:
             self.get_logger().warning(f"place rejected: resolve_offset failed for {target_id}/{offset}: {exc}")
             result = self._make_error_result(PlaceAt.Result(), ErrorCode.INTERNAL_ERROR, str(exc))
-            goal_handle.abort()
             return result
 
         px, py, pz = place_pose.pose.position.x, place_pose.pose.position.y, place_pose.pose.position.z
@@ -707,14 +799,12 @@ class ExecutorNode(Node):
                 f"place rejected: resolved point out of workspace xyz=({px:.3f}, {py:.3f}, {pz:.3f})",
             )
             result = self._make_error_result(PlaceAt.Result(), ErrorCode.OUT_OF_REACH, "放置点超出工作空间")
-            goal_handle.abort()
             return result
 
         self._sync_planning_world(exclude_ids=(self._held_object_id or "",))
 
         if self._aborted(goal_handle):
             result = self._make_error_result(PlaceAt.Result(), ErrorCode.SERVO_ABORTED, "被中断")
-            goal_handle.abort()
             return result
 
         self._publish_feedback(goal_handle, "place_approach", 0.2)
@@ -723,7 +813,6 @@ class ExecutorNode(Node):
         if not ok:
             self.get_logger().warning(f"place approach failed: code={code.value}; reason={reason}")
             result = self._make_error_result(PlaceAt.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         place_xyz = (px, py, place_link8_z)
@@ -740,7 +829,6 @@ class ExecutorNode(Node):
         if not ok:
             self.get_logger().warning(f"place move failed: code={code.value}; reason={reason}")
             result = self._make_error_result(PlaceAt.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         self._publish_feedback(goal_handle, "place_release", 0.8)
@@ -749,7 +837,6 @@ class ExecutorNode(Node):
         if not ok:
             self.get_logger().warning(f"place release failed: code={code.value}; reason={reason}")
             result = self._make_error_result(PlaceAt.Result(), code, reason)
-            goal_handle.abort()
             return result
 
         if self._held_object_id:
@@ -758,7 +845,6 @@ class ExecutorNode(Node):
         self._held_object_id = None
         result = PlaceAt.Result()
         result.success = True
-        goal_handle.succeed()
         return result
 
 

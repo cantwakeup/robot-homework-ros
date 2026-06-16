@@ -1,0 +1,16 @@
+{
+  "enabledMcpjsonServers": ["panda-pick-place"],
+  "enableAllProjectMcpServers": true,
+  "permissions": {
+    "allow": [
+      "mcp__panda-pick-place__get_action_library",
+      "mcp__panda-pick-place__get_robot_context",
+      "mcp__panda-pick-place__scan_scene",
+      "mcp__panda-pick-place__pick_object",
+      "mcp__panda-pick-place__place_at",
+      "mcp__panda-pick-place__abort_current_task",
+      "mcp__panda-pick-place__announce",
+      "mcp__panda-pick-place__execute_plan"
+    ]
+  }
+}

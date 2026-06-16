@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "panda-pick-place": {
+      "type": "stdio",
+      "command": "/home/grtsinry43/robot-homework-ros/scripts/mcp_server_in_container.sh",
+      "args": [],
+      "env": {
+        "ROS_CONTAINER": "ros2_gazebo_dev",
+        "UI_BRIDGE_URL": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}

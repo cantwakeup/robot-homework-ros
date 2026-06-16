@@ -16,12 +16,14 @@ import json
 os.environ["RCUTILS_LOGGING_USE_STDERR"] = "1"
 
 import rclpy
+from control_msgs.action import FollowJointTrajectory
 from mcp.server.fastmcp import FastMCP
 from pick_place_msgs.action import PickObject, PlaceAt
 from pick_place_msgs.srv import AbortTask, TriggerScan
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from scene_state_msgs.msg import SceneState
+from trajectory_msgs.msg import JointTrajectoryPoint
 
 # Allow importing shared helpers from the ament package when run as a script.
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -71,6 +73,12 @@ class PickPlaceMcpBridge(Node):
         self._abort_client = self.create_client(AbortTask, "/pick_place/abort")
         self._pick_client = ActionClient(self, PickObject, "/pick_place/pick_object")
         self._place_client = ActionClient(self, PlaceAt, "/pick_place/place_at")
+        # Direct controller trajectory client for homing the arm. MoveIt planning can
+        # fail from a near-singular parked pose, but the controller follows a joint
+        # trajectory reliably — this is the verified way to return to ready.
+        self._home_client = ActionClient(
+            self, FollowJointTrajectory, "/panda_arm_controller/follow_joint_trajectory",
+        )
         self._moveit = MoveItHelper(self)
         self._gripper = GripperHelper(self)
         self._context = RobotContextBuilder(self)
@@ -241,6 +249,53 @@ class PickPlaceMcpBridge(Node):
         return self._record_tool_result(
             "abort_current_task",
             aborted(result.what_was_aborted or "unknown"),
+        )
+
+    # Panda "ready" joint configuration (matches MoveIt's named target).
+    _HOME_JOINTS = [
+        "panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4",
+        "panda_joint5", "panda_joint6", "panda_joint7",
+    ]
+    _HOME_POSITIONS = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+
+    def home_arm(self) -> str:
+        """Send the arm back to the ready pose via a direct controller trajectory.
+
+        Uses /panda_arm_controller/follow_joint_trajectory rather than MoveIt: the
+        controller tracks a joint trajectory even when MoveIt would fail to plan
+        from a near-singular parked pose after a pick/place."""
+        if not self._home_client.wait_for_server(timeout_sec=1.0):
+            return self._record_tool_result(
+                "home_arm",
+                failed(ErrorCode.INTERNAL_ERROR, "panda_arm_controller 未就绪"),
+            )
+
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(self._HOME_JOINTS)
+        point = JointTrajectoryPoint()
+        point.positions = list(self._HOME_POSITIONS)
+        point.time_from_start.sec = 4
+        goal.trajectory.points = [point]
+
+        send_future = self._home_client.send_goal_async(goal)
+        handle = self._wait_future(send_future, timeout_sec=5.0)
+        if handle is None or not handle.accepted:
+            return self._record_tool_result(
+                "home_arm",
+                failed(ErrorCode.MOTION_PLANNING_FAILED, "控制器拒绝归位轨迹"),
+            )
+        result = self._wait_future(handle.get_result_async(), timeout_sec=10.0)
+        if result is None:
+            return self._record_tool_result(
+                "home_arm",
+                failed(ErrorCode.SERVO_TIMEOUT, "归位执行超时"),
+            )
+        err = result.result.error_code if result.result else -99
+        if err == 0:
+            return self._record_tool_result("home_arm", ok(homed=True))
+        return self._record_tool_result(
+            "home_arm",
+            failed(ErrorCode.MOTION_PLANNING_FAILED, f"归位失败 error_code={err}"),
         )
 
     def set_gripper(self, state: str) -> str:
@@ -576,6 +631,15 @@ def abort_current_task() -> str:
         return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
     _ui_begin("abort_current_task", {})
     return ros_node.abort_current_task()
+
+
+@mcp.tool()
+def home_arm() -> str:
+    """让机械臂回到 ready 归位姿态（任务完成后建议调用，避免臂停在物体上方遮挡相机/影响下次规划）。"""
+    if ros_node is None:
+        return failed(ErrorCode.INTERNAL_ERROR, "ROS 节点未初始化")
+    _ui_begin("home_arm", {})
+    return ros_node.home_arm()
 
 
 @mcp.tool()

@@ -34,6 +34,7 @@
 | `pick_object(id)` | 抓起指定物体（阻塞，5–20s） | id 已确认存在 |
 | `place_at(target_id, offset)` | 放到 target 的语义位置（阻塞，5–15s） | 手里有物体时 |
 | `abort_current_task()` | 抢占中断当前阻塞操作 | 用户说"停/别动/取消" |
+| `home_arm()` | 让机械臂回 ready 归位姿态 | **每个任务完成后建议调用** |
 | `announce(phase, text)` | 把上下文推给操作台前端（不影响机器人） | 见下方"前端同步" |
 | `execute_plan(plan_json)` | 校验并执行**短线性**计划，失败即停返回逐步反馈 | id/offset 全已知的简单任务 |
 
@@ -50,7 +51,9 @@
 4. **执行**：
    - id/offset 都明确的简单任务 → 优先 `execute_plan` 提交结构化计划。
    - 需要分支/循环/中途依赖 scan 结果的（多物体、临时位、条件过滤）→ 走逐步 `pick`/`place`。
-5. **报告**：自然语言告诉用户结果，并 `announce(phase="report_ok|report_failed|report_aborted", text=该回复)`。
+5. **归位**：任务完成（成功或失败收尾）后调 `home_arm()`，让机械臂回 ready 姿态——
+   避免它停在物体上方遮挡相机、影响下一次规划。（被 abort 中断后也建议归位。）
+6. **报告**：自然语言告诉用户结果，并 `announce(phase="report_ok|report_failed|report_aborted", text=该回复)`。
 
 ## 错误恢复（结构化反馈 → 重规划）
 

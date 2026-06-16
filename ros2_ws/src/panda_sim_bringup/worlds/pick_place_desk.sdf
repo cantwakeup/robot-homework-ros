@@ -57,6 +57,10 @@
       <link name="link">
         <collision name="collision">
           <geometry><box><size>0.62 0.56 0.05</size></box></geometry>
+          <surface>
+            <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+            <contact><ode><kp>1e6</kp><kd>100</kd></ode></contact>
+          </surface>
         </collision>
         <visual name="visual">
           <geometry><box><size>0.62 0.56 0.05</size></box></geometry>
@@ -71,8 +75,27 @@
     <model name="red_block_01">
       <pose>0.35 0.05 0.06 0 0 0</pose>
       <link name="link">
+        <!-- Without <inertial> Gazebo assigns a unit-mass identity tensor, and the
+             gripper attach/detach impulse spins the block up. Without friction +
+             velocity_decay nothing dissipates that energy, so it rolls forever and
+             settles tilted. Proper 0.05 kg cube inertia + high friction + damping. -->
+        <inertial>
+          <mass>0.05</mass>
+          <inertia>
+            <ixx>1.33e-5</ixx><iyy>1.33e-5</iyy><izz>1.33e-5</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <velocity_decay>
+          <linear>0.1</linear>
+          <angular>0.2</angular>
+        </velocity_decay>
         <collision name="collision">
           <geometry><box><size>0.04 0.04 0.04</size></box></geometry>
+          <surface>
+            <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+            <contact><ode><kp>1e6</kp><kd>100</kd></ode></contact>
+          </surface>
         </collision>
         <visual name="visual">
           <geometry><box><size>0.04 0.04 0.04</size></box></geometry>
@@ -92,8 +115,23 @@
     <model name="blue_plate_01">
       <pose>0.42 0.20 0.055 0 0 0</pose>
       <link name="link">
+        <inertial>
+          <mass>0.1</mass>
+          <inertia>
+            <ixx>1.6e-4</ixx><iyy>1.6e-4</iyy><izz>3.2e-4</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <velocity_decay>
+          <linear>0.1</linear>
+          <angular>0.2</angular>
+        </velocity_decay>
         <collision name="collision">
           <geometry><cylinder><radius>0.08</radius><length>0.01</length></cylinder></geometry>
+          <surface>
+            <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+            <contact><ode><kp>1e6</kp><kd>100</kd></ode></contact>
+          </surface>
         </collision>
         <visual name="visual">
           <geometry><cylinder><radius>0.08</radius><length>0.01</length></cylinder></geometry>
@@ -110,8 +148,23 @@
     <model name="green_block_01">
       <pose>0.42 -0.12 0.06 0 0 0</pose>
       <link name="link">
+        <inertial>
+          <mass>0.05</mass>
+          <inertia>
+            <ixx>1.33e-5</ixx><iyy>1.33e-5</iyy><izz>1.33e-5</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <velocity_decay>
+          <linear>0.1</linear>
+          <angular>0.2</angular>
+        </velocity_decay>
         <collision name="collision">
           <geometry><box><size>0.04 0.04 0.04</size></box></geometry>
+          <surface>
+            <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+            <contact><ode><kp>1e6</kp><kd>100</kd></ode></contact>
+          </surface>
         </collision>
         <visual name="visual">
           <geometry><box><size>0.04 0.04 0.04</size></box></geometry>

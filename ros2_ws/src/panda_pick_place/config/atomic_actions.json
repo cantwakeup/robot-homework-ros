@@ -360,6 +360,48 @@
         "ros2_ws/mcp_pick_place_brain.py",
         "ros2_ws/src/panda_pick_place/panda_pick_place/executor_node.py"
       ]
+    },
+    {
+      "name": "home_arm",
+      "kind": "mcp_tool",
+      "status": "implemented",
+      "description": "Return the arm to the ready joint configuration via a direct controller trajectory. Recommended after finishing a task so the arm does not park over an object and occlude the camera or block the next plan.",
+      "entrypoints": {
+        "mcp_tool": "home_arm",
+        "ros_action": "/panda_arm_controller/follow_joint_trajectory"
+      },
+      "inputs": {},
+      "outputs": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "failed"
+          ]
+        },
+        "homed": {
+          "type": "boolean",
+          "description": "True when the arm reached the ready pose."
+        }
+      },
+      "preconditions": [
+        "panda_arm_controller follow_joint_trajectory action is available"
+      ],
+      "side_effects": [
+        "Moves the arm to the ready configuration"
+      ],
+      "errors": [
+        "MOTION_PLANNING_FAILED",
+        "SERVO_TIMEOUT",
+        "INTERNAL_ERROR"
+      ],
+      "safety": [
+        "Goes through the joint-trajectory controller, which tracks reliably even when MoveIt planning would fail from a near-singular parked pose",
+        "Does not interact with the gripper or held object"
+      ],
+      "implementation_refs": [
+        "ros2_ws/mcp_pick_place_brain.py"
+      ]
     }
   ]
 }

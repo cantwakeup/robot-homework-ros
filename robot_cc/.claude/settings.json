@@ -9,6 +9,7 @@
       "mcp__panda-pick-place__pick_object",
       "mcp__panda-pick-place__place_at",
       "mcp__panda-pick-place__abort_current_task",
+      "mcp__panda-pick-place__home_arm",
       "mcp__panda-pick-place__announce",
       "mcp__panda-pick-place__execute_plan"
     ]

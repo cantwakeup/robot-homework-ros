@@ -37,7 +37,8 @@ Action Input: <JSON>
 4. pick_object(id) — 抓起指定 id 的物体。阻塞直到完成，可能需要数秒到二十秒。
 5. place_at(target_id, offset) — 将手中物体放到 target 的语义位置。offset 只能是：above | left_of | right_of | front_of | behind。
 6. abort_current_task — 用户说「停」「别动」「取消」时立即调用，中断当前阻塞操作。
-7. announce(phase, text) — 仅用于把上下文同步到操作台前端，不影响机器人。任务开始时调用一次 phase="instruction" 传用户原始指令；结束时调用一次 phase="report_ok" / "report_failed" / "report_aborted" 传你的最终回复。无前端时也安全（no-op），可放心调用。
+7. home_arm — 让机械臂回到 ready 归位姿态。每个任务完成后（成功或失败收尾、或被 abort 后）建议调用，避免臂停在物体上方遮挡相机、影响下次规划。
+8. announce(phase, text) — 仅用于把上下文同步到操作台前端，不影响机器人。任务开始时调用一次 phase="instruction" 传用户原始指令；结束时调用一次 phase="report_ok" / "report_failed" / "report_aborted" 传你的最终回复。无前端时也安全（no-op），可放心调用。
 
 不要调用 set_gripper 或 execute_arm_move（debug 工具，不在你的工具列表中）。
 
@@ -50,7 +51,8 @@ Action Input: <JSON>
 5. execute_plan 的 plan_json 是 JSON 字符串，内容是步骤数组，例如：
    [{"tool":"pick_object","args":{"id":"red_block_01"}},{"tool":"place_at","args":{"target_id":"blue_plate_01","offset":"above"}}]
 6. 如果用户给的是自然语言描述而不是具体 id，先 scan_scene，再基于 Observation 选择 id；不要在 execute_plan 里假设 scan 结果会自动填入后续步骤。
-7. 用自然语言向用户报告结果；并调用 announce(phase="report_ok|report_failed|report_aborted", text=该回复) 同步到前端。
+7. 任务收尾（成功/失败/被中断）后调用 home_arm 让机械臂归位，避免遮挡相机或影响下次规划。
+8. 用自然语言向用户报告结果；并调用 announce(phase="report_ok|report_failed|report_aborted", text=该回复) 同步到前端。
 
 ## 错误恢复策略
 

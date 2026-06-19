@@ -4,6 +4,12 @@
 
 当前 README 是接手入口；详细历史进度见 [PROGRESS.md](./PROGRESS.md)，架构契约见 [DESIGN.md](./DESIGN.md)，逐场景演示脚本见 [docs/DEMO_GUIDE.md](./docs/DEMO_GUIDE.md)。
 
+## 项目展示
+
+- [课程设计展示 PDF](./docs/slides/course-design-report.pdf)
+- [课程演示视频](https://github.com/cantwakeup/robot-homework-ros/releases/download/v0.1-course-demo/course-demo.mov)
+- [GitHub Release: v0.1-course-demo](https://github.com/cantwakeup/robot-homework-ros/releases/tag/v0.1-course-demo)
+
 ## 当前状态（2026-06-18）
 
 项目已经从早期的“单步 MCP 工具 + 感知 demo”推进到“真实 Gazebo 全栈 + ROS-LLM 风格任务闭环 + 实时三栏前端”。
@@ -33,10 +39,6 @@
 | [prompts/llm_system_prompt.md](./prompts/llm_system_prompt.md) | LLM ReAct system prompt |
 | [ros2_ws/src/panda_pick_place/config/atomic_actions.json](./ros2_ws/src/panda_pick_place/config/atomic_actions.json) | 协作扩展用 atomic action library |
 | [frontend/README.md](./frontend/README.md) | 三栏前端与 live 模式说明 |
-
-## 课程设计材料
-
-- [课程设计展示 PDF](./docs/slides/course-design-report.pdf)
 
 ## 一键演示
 

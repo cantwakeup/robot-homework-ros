@@ -27,11 +27,16 @@
 | [PROGRESS.md](./PROGRESS.md) | 最新进度、验证记录、已知缺口 |
 | [DESIGN.md](./DESIGN.md) | 架构、MCP 契约、错误码、S1-S13 验收场景 |
 | [docs/DEMO_GUIDE.md](./docs/DEMO_GUIDE.md) | 答辩/录屏逐场景脚本 |
+| [docs/slides/course-design-report.pdf](./docs/slides/course-design-report.pdf) | 课程设计展示 PDF |
 | [CLAUDE.md](./CLAUDE.md) | 开发者运维命令、Docker、构建、排障 |
 | [robot_cc/CLAUDE.md](./robot_cc/CLAUDE.md) | Claude Code 作为“机械臂操作员”的工作守则 |
 | [prompts/llm_system_prompt.md](./prompts/llm_system_prompt.md) | LLM ReAct system prompt |
 | [ros2_ws/src/panda_pick_place/config/atomic_actions.json](./ros2_ws/src/panda_pick_place/config/atomic_actions.json) | 协作扩展用 atomic action library |
 | [frontend/README.md](./frontend/README.md) | 三栏前端与 live 模式说明 |
+
+## 课程设计材料
+
+- [课程设计展示 PDF](./docs/slides/course-design-report.pdf)
 
 ## 一键演示
 
